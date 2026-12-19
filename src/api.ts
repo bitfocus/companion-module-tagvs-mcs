@@ -14,7 +14,7 @@ export async function InitConnection(instance: TAGMCSInstance): Promise<void> {
 	}
 
 	instance.updateStatus(InstanceStatus.Connecting)
-	instance.pollFailing = undefined
+	instance.failedPolls = undefined
 	instance.baseUrl = BuildBaseUrl(instance.config)
 
 	if (instance.config.verbose) {
@@ -27,10 +27,10 @@ export async function InitConnection(instance: TAGMCSInstance): Promise<void> {
 		//if econnrefused, it is probably the wrong IP/Port or server is down
 		ReportConnectionFailed(instance, 'Connection failed - check configuration', err)
 	}
-	if (!instance.pollFailing) {
+	if (!instance.failedPolls) {
 		await getState(instance) // then pull initial snapshot
 	}
-	// Poll even when connecting failed: each poll logs in again until the MCS answers
+	// Poll even when connecting failed: each retry logs in again until the MCS answers
 	StartPolling(instance, instance.config.pollingRate || 5000)
 }
 

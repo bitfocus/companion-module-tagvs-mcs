@@ -2,51 +2,69 @@ import { InstanceStatus } from '@companion-module/base'
 import type { TAGMCSInstance } from './main.js'
 import { fetchJson, BuildOutputChoices, BuildLayoutChoices, BuildChannelChoices, BuildDeviceChoices } from './utils.js'
 
-export function StartPolling(instance: TAGMCSInstance, interval = 5000): void {
-	if (instance.pollInterval) {
-		clearInterval(instance.pollInterval)
+/** The longest wait between retries while the MCS does not answer. */
+const MAX_RETRY_DELAY_MS = 30_000
+
+/**
+ * How long to wait before the next poll: the polling rate while the MCS answers. While it does not, the wait
+ * starts at the polling rate and doubles on each failed poll, but never exceeds 30 s, so polling retries forever.
+ */
+export function NextPollDelay(pollingRate: number, failedPolls: number): number {
+	if (failedPolls === 0) {
+		return pollingRate
 	}
+	return Math.min(MAX_RETRY_DELAY_MS, pollingRate * 2 ** (failedPolls - 1))
+}
+
+export function StartPolling(instance: TAGMCSInstance, interval = 5000): void {
+	StopPolling(instance)
 
 	if (instance.config.verbose) {
 		instance.log('debug', `Starting polling every ${interval} ms`)
 	}
 
-	instance.pollInterval = setInterval(() => {
-		// Reading every layout's tiles can outlast a short interval; skip a poll rather than overlap them
-		if (instance.pollInFlight) {
-			return
-		}
-		instance.pollInFlight = true
-		// getState reports a failed poll itself and leaves polling running, so the next poll retries
-		void getState(instance).finally(() => {
-			instance.pollInFlight = false
-		})
-	}, interval)
+	// A poll still running from an earlier start sees the generation change and schedules nothing more
+	const generation = instance.pollGeneration
+	const schedule = (delay: number) => {
+		instance.pollTimer = setTimeout(() => {
+			instance.pollTimer = undefined
+			// getState reports a failed poll itself; the next poll is scheduled after this one ends, so polls
+			// never overlap even when reading every layout's tiles outlasts the interval
+			void getState(instance).finally(() => {
+				if (instance.pollGeneration === generation) {
+					schedule(NextPollDelay(interval, instance.failedPolls ?? 0))
+				}
+			})
+		}, delay)
+	}
+	schedule(NextPollDelay(interval, instance.failedPolls ?? 0))
 }
 
 /** Report the MCS reachable after connecting or after failed polls, once rather than on every poll. */
 export function ReportConnectionOk(instance: TAGMCSInstance): void {
-	if (instance.pollFailing === false) {
+	if (instance.failedPolls === 0) {
 		return
 	}
-	if (instance.pollFailing) {
-		instance.log('info', 'MCS answers again; polling recovered')
+	if (instance.failedPolls) {
+		instance.log('info', `MCS answers again after ${instance.failedPolls} failed attempt(s); polling recovered`)
 	}
-	instance.pollFailing = false
+	instance.failedPolls = 0
 	instance.updateStatus(InstanceStatus.Ok)
 }
 
-/** Report the MCS unreachable once when it stops answering; polling keeps retrying meanwhile. */
+/** Report the MCS unreachable once when it stops answering; polling keeps retrying, backing off, meanwhile. */
 export function ReportConnectionFailed(instance: TAGMCSInstance, message: string, error: unknown): void {
-	if (instance.pollFailing === true) {
+	const failedPolls = (instance.failedPolls ?? 0) + 1
+	instance.failedPolls = failedPolls
+	const retryIn = NextPollDelay(instance.config.pollingRate || 5000, failedPolls)
+	if (failedPolls > 1) {
 		if (instance.config.verbose) {
-			instance.log('debug', `MCS still not answering: ${error}`)
+			instance.log('debug', `MCS still not answering (attempt ${failedPolls}), retrying in ${retryIn} ms: ${error}`)
 		}
 		return
 	}
-	instance.pollFailing = true
 	instance.updateStatus(InstanceStatus.ConnectionFailure, message)
-	instance.log('error', `${message}: ${error}. Retrying every poll.`)
+	instance.log('error', `${message}: ${error}. Retrying, backing off to at most every ${MAX_RETRY_DELAY_MS / 1000} s.`)
 }
 
 export function StopPolling(instance: TAGMCSInstance): void {
@@ -54,9 +72,10 @@ export function StopPolling(instance: TAGMCSInstance): void {
 		instance.log('debug', 'Stopping polling')
 	}
 
-	if (instance.pollInterval) {
-		clearInterval(instance.pollInterval)
-		instance.pollInterval = undefined
+	instance.pollGeneration++
+	if (instance.pollTimer) {
+		clearTimeout(instance.pollTimer)
+		instance.pollTimer = undefined
 	}
 }
 
