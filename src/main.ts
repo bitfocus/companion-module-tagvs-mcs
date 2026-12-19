@@ -13,9 +13,9 @@ import { StopPolling } from './polling.js'
 export class TAGMCSInstance extends InstanceBase<ModuleConfig> {
 	config!: ModuleConfig // Setup in init()
 
-	pollInterval: NodeJS.Timeout | undefined = undefined // Interval for polling data
-	pollInFlight: boolean = false // Whether a poll is still running
-	pollFailing: boolean | undefined = undefined // Whether the MCS stopped answering; unknown until the first connect or poll
+	pollTimer: NodeJS.Timeout | undefined = undefined // The next poll
+	pollGeneration: number = 0 // Bumped on each start and stop of polling, so a poll still running from before schedules nothing
+	failedPolls: number | undefined = undefined // Connects and polls failed in a row; unknown until the first one
 	baseUrl: string = '' // Base URL for the TAG MCS API
 
 	outputs: any[] = [] // Cached outputs from the API
