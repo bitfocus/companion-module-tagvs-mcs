@@ -17,16 +17,36 @@ export function StartPolling(instance: TAGMCSInstance, interval = 5000): void {
 			return
 		}
 		instance.pollInFlight = true
-		getState(instance)
-			.catch((err) => {
-				instance.log('error', `Polling failed: ${err}`)
-				console.log(err)
-				StopPolling(instance)
-			})
-			.finally(() => {
-				instance.pollInFlight = false
-			})
+		// getState reports a failed poll itself and leaves polling running, so the next poll retries
+		void getState(instance).finally(() => {
+			instance.pollInFlight = false
+		})
 	}, interval)
+}
+
+/** Report the MCS reachable after connecting or after failed polls, once rather than on every poll. */
+export function ReportConnectionOk(instance: TAGMCSInstance): void {
+	if (instance.pollFailing === false) {
+		return
+	}
+	if (instance.pollFailing) {
+		instance.log('info', 'MCS answers again; polling recovered')
+	}
+	instance.pollFailing = false
+	instance.updateStatus(InstanceStatus.Ok)
+}
+
+/** Report the MCS unreachable once when it stops answering; polling keeps retrying meanwhile. */
+export function ReportConnectionFailed(instance: TAGMCSInstance, message: string, error: unknown): void {
+	if (instance.pollFailing === true) {
+		if (instance.config.verbose) {
+			instance.log('debug', `MCS still not answering: ${error}`)
+		}
+		return
+	}
+	instance.pollFailing = true
+	instance.updateStatus(InstanceStatus.ConnectionFailure, message)
+	instance.log('error', `${message}: ${error}. Retrying every poll.`)
 }
 
 export function StopPolling(instance: TAGMCSInstance): void {
@@ -109,15 +129,12 @@ export async function getState(instance: TAGMCSInstance): Promise<void> {
 
 		instance.updateVariables()
 		instance.checkFeedbacks()
-	} catch (e) {
-		//if fetch failed, network error, etc
-		instance.updateStatus(InstanceStatus.ConnectionFailure, 'Polling Failed')
-		if (instance.config.verbose) {
-			instance.log('debug', `Polling error: ${e}`)
-		}
 
-		console.log(e)
-		StopPolling(instance)
+		ReportConnectionOk(instance)
+	} catch (e) {
+		// A network error, the MCS restarting, and so on. Keep polling: the next poll tries again, and
+		// fetchJson logs in again when the MCS no longer accepts the tokens.
+		ReportConnectionFailed(instance, 'Polling Failed', e)
 	}
 }
 

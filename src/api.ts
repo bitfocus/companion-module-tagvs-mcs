@@ -3,7 +3,7 @@ import type { TAGMCSInstance } from './main.js'
 import { login } from './login.js'
 
 import { BuildBaseUrl, fetchJson } from './utils.js'
-import { StartPolling, StopPolling, getState } from './polling.js'
+import { ReportConnectionFailed, StartPolling, getState } from './polling.js'
 import { scheduleCommand, DEFAULT_MIN_COMMAND_GAP_MS } from './scheduling.js'
 
 export async function InitConnection(instance: TAGMCSInstance): Promise<void> {
@@ -14,6 +14,7 @@ export async function InitConnection(instance: TAGMCSInstance): Promise<void> {
 	}
 
 	instance.updateStatus(InstanceStatus.Connecting)
+	instance.pollFailing = undefined
 	instance.baseUrl = BuildBaseUrl(instance.config)
 
 	if (instance.config.verbose) {
@@ -22,16 +23,15 @@ export async function InitConnection(instance: TAGMCSInstance): Promise<void> {
 
 	try {
 		await login(instance) // must succeed first
-		await getState(instance) // then pull initial snapshot
-		StartPolling(instance, instance.config.pollingRate || 5000) // finally start polling
 	} catch (err) {
 		//if econnrefused, it is probably the wrong IP/Port or server is down
-		instance.updateStatus(InstanceStatus.ConnectionFailure, 'Connection failed - check configuration')
-		if (instance.config.verbose) {
-			instance.log('error', `Connection failed: ${err}`)
-		}
-		StopPolling(instance)
+		ReportConnectionFailed(instance, 'Connection failed - check configuration', err)
 	}
+	if (!instance.pollFailing) {
+		await getState(instance) // then pull initial snapshot
+	}
+	// Poll even when connecting failed: each poll logs in again until the MCS answers
+	StartPolling(instance, instance.config.pollingRate || 5000)
 }
 
 export async function modifyLayout(

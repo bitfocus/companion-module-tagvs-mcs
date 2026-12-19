@@ -15,6 +15,7 @@ export class TAGMCSInstance extends InstanceBase<ModuleConfig> {
 
 	pollInterval: NodeJS.Timeout | undefined = undefined // Interval for polling data
 	pollInFlight: boolean = false // Whether a poll is still running
+	pollFailing: boolean | undefined = undefined // Whether the MCS stopped answering; unknown until the first connect or poll
 	baseUrl: string = '' // Base URL for the TAG MCS API
 
 	outputs: any[] = [] // Cached outputs from the API
