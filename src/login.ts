@@ -1,4 +1,3 @@
-import { InstanceStatus } from '@companion-module/base'
 import type { TAGMCSInstance } from './main.js'
 import { rawFetch, safeJson } from './utils.js'
 
@@ -27,8 +26,7 @@ export async function login(instance: TAGMCSInstance): Promise<void> {
 	if (instance.config.verbose) {
 		instance.log('debug', `Login success; access exp @ ${exp}`)
 	}
-
-	instance.updateStatus(InstanceStatus.Ok)
+	// The status turns Ok once a poll reads the MCS, not on login alone
 }
 
 export function readTokens(instance: TAGMCSInstance): Tokens {

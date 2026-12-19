@@ -135,7 +135,10 @@ export async function fetchJson(
 		try {
 			text = await res.text()
 		} catch {}
-		instance.log('error', `${method} ${path} failed: ${res.status} ${res.statusText} ${text}`.trim())
+		// A poll reports its failure once itself rather than on every retry
+		if (verbose) {
+			instance.log('error', `${method} ${path} failed: ${res.status} ${res.statusText} ${text}`.trim())
+		}
 		throw new Error(`${method} ${path} failed: ${res.status}`)
 	}
 
